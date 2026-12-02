@@ -137,14 +137,31 @@ class ProfileEditor:
         )
         self.image = EditEnter("", container_config.get("image", ""))
         self.flags = EditEnter("", container_config.get("flags", ""))
-        self.container_ssh = uw.CheckBox(
-            "Enable VS Code SSH", state=container_config.get("ssh", False)
+        self.ssh_mode = config.get(
+            "ssh_mode", "secure" if container_config.get("ssh", False) else "off"
         )
+        if self.ssh_mode not in ("off", "simple", "secure"):
+            raise ValueError("SSH mode must be off, simple, or secure.")
+        self.ssh_mode_group = []
+        self.ssh_mode_buttons = {
+            mode: uw.RadioButton(
+                self.ssh_mode_group,
+                label,
+                state=self.ssh_mode == mode,
+                on_state_change=lambda _, state, selected=mode: (
+                    self.update_ssh_mode(selected) if state else None
+                ),
+            )
+            for mode, label in (
+                ("off", "Off"),
+                ("simple", "Simple (compute node)"),
+                ("secure", "Container (VS Code)"),
+            )
+        }
         self.container_command = uw.Text("")
         self.container_error = uw.Text("")
         uw.connect_signal(self.image, "change", self.update_container_command)
         uw.connect_signal(self.flags, "change", self.update_container_command)
-        uw.connect_signal(self.container_ssh, "change", self.update_container_command)
         self.update_container_command()
 
         saved_queue = config.get("queue")
@@ -197,11 +214,18 @@ class ProfileEditor:
         self.ui.original_widget.focus_position = 5
         self.loop = uw.MainLoop(self.ui, palette=PALETTE)
 
+    def update_ssh_mode(self, mode):
+        self.ssh_mode = mode
+        self.update_container_command()
+
     def update_container_command(self, widget=None, text=None):
         image = text if widget is self.image else self.image.get_edit_text()
         flags = text if widget is self.flags else self.flags.get_edit_text()
-        ssh = text if widget is self.container_ssh else self.container_ssh.get_state()
-        self.container_command.set_text(container.command_preview(image, flags, ssh))
+        ssh = self.ssh_mode == "secure"
+        if self.ssh_mode == "simple" and not image.strip():
+            self.container_command.set_text("Simple SSH connects directly to the compute node.")
+        else:
+            self.container_command.set_text(container.command_preview(image, flags, ssh))
         self.container_error.set_text("")
 
     def build_body(self):
@@ -212,7 +236,8 @@ class ProfileEditor:
         fields = Table([WithLabel("Image:", self.image), WithLabel("Flags:", self.flags)])
         return uw.Padding(
             uw.Pile([
-                fields, self.container_ssh, uw.Text("Container command:"),
+                fields, uw.Text("SSH mode:"), *self.ssh_mode_buttons.values(),
+                uw.Text("Container command:"),
                 self.container_command, self.container_error,
             ]),
             align="right",
@@ -243,7 +268,7 @@ class ProfileEditor:
     def save(self, force=False):
         image = self.image.get_edit_text().strip()
         flags = self.flags.get_edit_text()
-        if self.container_ssh.get_state() and not image:
+        if self.ssh_mode == "secure" and not image:
             self.set_tab("container")
             self.container_error.set_text("An image is required for VS Code SSH.")
             self.ui.original_widget.focus_position = 5
@@ -332,9 +357,10 @@ class ProfileEditor:
         storage = self.storage.get_edit_text().strip()
         if storage:
             config["resources"]["storage"] = storage.split("+")
-        if image or flags or self.container_ssh.get_state():
+        config["ssh_mode"] = self.ssh_mode
+        if image or flags or self.ssh_mode == "secure":
             config["container"] = {
-                "image": image, "flags": flags, "ssh": self.container_ssh.get_state()
+                "image": image, "flags": flags, "ssh": self.ssh_mode == "secure"
             }
 
         with open(path, "w") as f:

@@ -10,7 +10,7 @@ from job import cli, monitor
 
 HINT = (
     "Run 'job monitor' to monitor, 'job end' to stop the job, or "
-    "'job ssh-config' for details on SSHing into the job container.\n"
+    "'job ssh-config' for SSH connection details.\n"
 )
 
 

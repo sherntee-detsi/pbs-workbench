@@ -4,8 +4,14 @@ cleanup() {
     if [ -n "${CONTAINER_SSH_PID:-}" ]; then
         kill "$CONTAINER_SSH_PID" 2>/dev/null || true
     fi
+    if [ -n "${SIMPLE_SSH_PID:-}" ]; then
+        kill "$SIMPLE_SSH_PID" 2>/dev/null || true
+    fi
     if [ -n "${CONTAINER_SSH_READY_FILE:-}" ]; then
         rm -f -- "$CONTAINER_SSH_READY_FILE"
+    fi
+    if [ -n "${SIMPLE_SSH_READY_FILE:-}" ]; then
+        rm -f -- "$SIMPLE_SSH_READY_FILE"
     fi
     if [ -n "${CONTAINER_READY_FILE:-}" ]; then
         rm -f -- "$CONTAINER_READY_FILE"
@@ -16,11 +22,17 @@ cleanup() {
     if [ -n "${CONTAINER_SSH_PID:-}" ]; then
         wait "$CONTAINER_SSH_PID" 2>/dev/null || true
     fi
+    if [ -n "${SIMPLE_SSH_PID:-}" ]; then
+        wait "$SIMPLE_SSH_PID" 2>/dev/null || true
+    fi
     if [ -n "${CONTAINER_SSH_RUNTIME:-}" ]; then
         rm -f -- "$CONTAINER_SSH_RUNTIME/sshd.py" "$CONTAINER_SSH_RUNTIME/sshd_config"
         rmdir -- "$CONTAINER_SSH_RUNTIME" 2>/dev/null || true
     fi
     if [ -n "${CONTAINER_READY_FILE:-}" ]; then
+        rmdir -- "$CONTAINER_READY_DIR" 2>/dev/null || true
+    fi
+    if [ -n "${SIMPLE_SSH_READY_FILE:-}" ]; then
         rmdir -- "$CONTAINER_READY_DIR" 2>/dev/null || true
     fi
     if [ -f "$WORKBENCH_FILE" ]; then
@@ -75,9 +87,46 @@ if [ -n "$CONTAINER_IMAGE" ]; then
     fi
 fi
 
+if [ "$SSH_MODE" = simple ]; then
+    : "${PBS_JOBID:?PBS_JOBID is not set}"
+    : "${HOME:?HOME is not set}"
+    if [ ! -f "$HOME/.ssh/id_rsa" ]; then
+        echo "Simple SSH host key not found: $HOME/.ssh/id_rsa" >&2
+        exit 1
+    fi
+    if [ ! -f "$HOME/.ssh/authorized_keys" ]; then
+        echo "Simple SSH authorized keys not found: $HOME/.ssh/authorized_keys" >&2
+        exit 1
+    fi
+    SIMPLE_SSH_READY_FILE="$CONTAINER_READY_DIR/simple-ssh.port"
+    (umask 077; mkdir -p -- "$CONTAINER_READY_DIR") || exit $?
+    SIMPLE_SSH_PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("", 0)); print(s.getsockname()[1]); s.close()') || exit $?
+    /usr/sbin/sshd -D -e -p "$SIMPLE_SSH_PORT" -f /dev/null -h "$HOME/.ssh/id_rsa" &
+    SIMPLE_SSH_PID=$!
+    for ((attempt = 0; attempt < 30; attempt++)); do
+        if ! kill -0 "$SIMPLE_SSH_PID" 2>/dev/null; then
+            echo "Simple SSH server failed to start." >&2
+            exit 1
+        fi
+        if python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(.2); sys.exit(s.connect_ex(("127.0.0.1", int(sys.argv[1]))))' "$SIMPLE_SSH_PORT"; then
+            break
+        fi
+        sleep 1
+    done
+    if ! python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(.2); sys.exit(s.connect_ex(("127.0.0.1", int(sys.argv[1]))))' "$SIMPLE_SSH_PORT"; then
+        echo "Timed out waiting for Simple SSH." >&2
+        exit 1
+    fi
+    (umask 077; printf '%s\n' "$SIMPLE_SSH_PORT" > "$SIMPLE_SSH_READY_FILE") || exit $?
+fi
+
 while true; do
     if [ -n "${CONTAINER_SSH_PID:-}" ] && ! kill -0 "$CONTAINER_SSH_PID" 2>/dev/null; then
         echo "Container SSH exited unexpectedly." >&2
+        exit 1
+    fi
+    if [ -n "${SIMPLE_SSH_PID:-}" ] && ! kill -0 "$SIMPLE_SSH_PID" 2>/dev/null; then
+        echo "Simple SSH server exited unexpectedly." >&2
         exit 1
     fi
     sleep 30  

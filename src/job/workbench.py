@@ -47,7 +47,11 @@ def jobscript_from_json(json_file: str, workbench_file: str) -> str:
     with open(json_file, "r") as f:
         config = json.load(f)
 
-    directives = [parse_directive(key, value) for key, value in config.items() if key != "container"]
+    directives = [
+        parse_directive(key, value)
+        for key, value in config.items()
+        if key not in ("container", "ssh_mode")
+    ]
     directives = flatten(directives)
   
     defaults = [f"#PBS -o {ps.logs_folder()}", f"#PBS -e {ps.logs_folder()}"]
@@ -62,7 +66,10 @@ def jobscript_from_json(json_file: str, workbench_file: str) -> str:
     container_config = config.get("container", {})
     image = container_config.get("image", "").strip()
     flags = container.parse_flags(container_config.get("flags", "")) if image else []
-    ssh_enabled = container_config.get("ssh", False)
+    ssh_mode = config.get("ssh_mode", "secure" if container_config.get("ssh", False) else "off")
+    if ssh_mode not in ("off", "simple", "secure"):
+        raise ValueError("SSH mode must be off, simple, or secure.")
+    ssh_enabled = ssh_mode == "secure"
     if ssh_enabled and not image:
         raise ValueError("An image is required for VS Code SSH.")
     if ssh_enabled:
@@ -78,6 +85,7 @@ def jobscript_from_json(json_file: str, workbench_file: str) -> str:
         f.write(f"CONTAINER_IMAGE={shlex.quote(image)}\n")
         f.write(f"CONTAINER_FLAGS=({shlex.join(flags)})\n")
         f.write(f"CONTAINER_READY_DIR={shlex.quote(container_ready_dir(workbench_file))}\n")
+        f.write(f"SSH_MODE={shlex.quote(ssh_mode)}\n")
         f.write(f"CONTAINER_SSH_ENABLED={1 if ssh_enabled else 0}\n")
         if ssh_enabled:
             f.write("CONTAINER_SSH_SOURCE=$(cat <<'PBS_WORKBENCH_SSHD_EOF'\n")
@@ -120,6 +128,24 @@ def running_container_ssh(workbench_file: str, job_id: str) -> dict | None:
             return None
         return data
     except (FileNotFoundError, json.JSONDecodeError, TypeError, AttributeError):
+        return None
+
+
+def running_simple_ssh(workbench_file: str, job_id: str) -> dict | None:
+    marker_job_id = get_job_id(workbench_file)
+    if marker_job_id is None or marker_job_id.rstrip("\n") != job_id:
+        return None
+    path = os.path.join(container_ready_dir(workbench_file), "simple-ssh.port")
+    try:
+        with open(path) as f:
+            value = f.read().strip()
+        if not value.isascii() or not value.isdecimal():
+            return None
+        port = int(value)
+        if not 1 <= port <= 65535:
+            return None
+        return {"job_id": job_id, "port": port}
+    except (FileNotFoundError, ValueError):
         return None
 
 # There could be a race condition between checking for free files 

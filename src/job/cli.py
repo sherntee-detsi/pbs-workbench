@@ -87,9 +87,11 @@ def monitor():
 
 
 @app.command("ssh-config")
-def ssh_config():
-    """Print local SSH configuration for the running container."""
+def ssh_config(login: str = typer.Option(
+    "PBS_LOGIN_HOST", "--login", help="Local SSH login host alias (Simple SSH)"
+)):
     import re
+    import shlex
     from job import workbench as wb
     from job import pbsqueue as q
 
@@ -100,9 +102,32 @@ def ssh_config():
     workbench_file = current[0]
     job_id = wb.get_job_id(workbench_file)
     info = q.info(job_id)
+    simple_ssh = wb.running_simple_ssh(workbench_file, job_id) if info["state"] == "R" else None
+    if simple_ssh:
+        user = os.environ.get("USER", "")
+        hostname = info["hostname"]
+        if (
+            not re.fullmatch(r"[a-zA-Z0-9._-]+", user)
+            or not re.fullmatch(r"[a-zA-Z0-9._-]+", hostname)
+            or hostname.startswith("-")
+        ):
+            typer.echo("Cannot create SSH config: invalid user or compute hostname.", err=True)
+            raise typer.Exit(1)
+        if not re.fullmatch(r"[A-Za-z0-9._@-]+", login) or login.startswith("-"):
+            typer.echo("Cannot create SSH config: invalid login SSH host.", err=True)
+            raise typer.Exit(1)
+        remote_command = shlex.join(["job", "proxy", workbench_file, job_id])
+        proxy_command = shlex.join(["ssh", "-T", login, remote_command])
+        print("# Verify the compute-node host key against ~/.ssh/id_rsa.pub on the cluster.")
+        print("Host pbs-workbench")
+        print("    HostName pbs-workbench")
+        print(f"    User {user}")
+        print(f"    HostKeyAlias pbs-workbench-simple-{login}")
+        print(f"    ProxyCommand {proxy_command}")
+        return
     ssh_info = wb.running_container_ssh(workbench_file, job_id) if info["state"] == "R" else None
     if not ssh_info:
-        typer.echo("Container SSH is not ready or is not enabled.", err=True)
+        typer.echo("SSH is not ready or is not enabled.", err=True)
         raise typer.Exit(1)
     user = os.environ.get("USER", "")
     hostname = info["hostname"]
@@ -116,6 +141,43 @@ def ssh_config():
     print(f"    User {user}")
     print(f'    HostKeyAlias {ssh_info["host_key_alias"]}')
     print(f"    ProxyCommand ssh -W %h:%p {user}@{hostname}")
+
+
+@app.command()
+def proxy(workbench_file: str, job_id: str):
+    """Proxy a Simple SSH connection from the login node."""
+    import re
+    from job import places as ps
+    from job import pbsqueue as q
+    from job import workbench as wb
+
+    workbench_dir = os.path.realpath(ps.workbench_dir())
+    marker = os.path.realpath(workbench_file)
+    if (
+        os.path.dirname(marker) != workbench_dir
+        or not re.fullmatch(r"[0-9]+", os.path.basename(marker))
+        or not re.fullmatch(r"[A-Za-z0-9._-]+", job_id)
+    ):
+        typer.echo("Invalid workbench or job identifier for SSH proxy.", err=True)
+        raise typer.Exit(1)
+    endpoint = wb.running_simple_ssh(marker, job_id)
+    if not endpoint:
+        typer.echo("Simple SSH is not ready for this job.", err=True)
+        raise typer.Exit(1)
+    try:
+        info = q.info(job_id)
+    except RuntimeError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+    hostname = info["hostname"]
+    if (
+        info["state"] != "R"
+        or not re.fullmatch(r"[A-Za-z0-9._-]+", hostname)
+        or hostname.startswith("-")
+    ):
+        typer.echo("Simple SSH job is not running on a valid compute node.", err=True)
+        raise typer.Exit(1)
+    os.execvp("nc", ["nc", hostname, str(endpoint["port"])])
 
 
 @app.command()

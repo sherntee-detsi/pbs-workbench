@@ -63,7 +63,7 @@ def start_fill(loop, seconds = 10):
     status_widget.set_text(f"{TITLE} {STATUS_FRAMES[0]}")
     loop.set_alarm_in(interval, tick, 1)
 
-def build_ui(info, container_instance=None, ssh_info=None, on_leave=None):
+def build_ui(info, container_instance=None, ssh_info=None, on_leave=None, simple_ssh_info=None):
     used_secs = info["used"]["walltime"]
     req_secs = info["requested"]["walltime"]
     cpu_pct = info["used"]["cpu"]
@@ -113,7 +113,9 @@ def build_ui(info, container_instance=None, ssh_info=None, on_leave=None):
             target = shlex.quote(f"{user}@{hostname}")
             ssh.extend(command("Container shell:", f"ssh -t {target} {shlex.quote(remote)}"))
         if ssh_info:
-            ssh.append(uw.Text("VS Code SSH: run job ssh-config on the login node."))
+            ssh.append(uw.Text("Container SSH / VS Code: run job ssh-config on the login node."))
+        if simple_ssh_info:
+            ssh.append(uw.Text("Simple SSH / VS Code: run job ssh-config --login LOGIN_HOST."))
         ssh.extend(command("SSH tunnel:", f"ssh -L 8080:127.0.0.1:8080 {user}@{hostname}"))
         ssh.extend(command("Remote-ssh:", f"--remote ssh-remote+{hostname} {wd}"))
         ssh.extend(command("Jupyter Lab:", f"ssh -t -L 8080:127.0.0.1:8080 {user}@{hostname} \"module load jupyterlab/3.4.3-py3.9 && jupyter lab --no-browser --port=8080\"",))
@@ -170,7 +172,10 @@ def monitor(workbench_file: str):
         info = q.info(job_id)
         instance = wb.running_container_instance(workbench_file, job_id) if info["state"] == "R" else None
         ssh_info = wb.running_container_ssh(workbench_file, job_id) if instance else None
-        ui = build_ui(info, instance, ssh_info, on_leave=leave_running)
+        simple_ssh_info = wb.running_simple_ssh(workbench_file, job_id) if info["state"] == "R" else None
+        ui = build_ui(
+            info, instance, ssh_info, on_leave=leave_running, simple_ssh_info=simple_ssh_info
+        )
 
         if loop is None:
             loop = uw.MainLoop(ui, palette = palette, handle_mouse = False)
@@ -191,7 +196,7 @@ def monitor(workbench_file: str):
         print(job_id.rstrip())
     print(
         "Run 'job monitor' to monitor, 'job end' to stop the job, or "
-        "'job ssh-config' for details on SSHing into the job container.",
+        "'job ssh-config' for SSH connection details.",
         file=sys.stderr,
     )
 
