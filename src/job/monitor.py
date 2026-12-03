@@ -163,19 +163,38 @@ def build_ui(info, container_instance=None, ssh_info=None, on_leave=None, simple
 def monitor(workbench_file: str):
     job_id = wb.get_job_id(workbench_file)
     left_running = False
+    ended_message = None
 
     def leave_running():
         nonlocal left_running
         left_running = True
 
     def UI(loop = None, data = None):
-        info = q.info(job_id)
-        instance = wb.running_container_instance(workbench_file, job_id) if info["state"] == "R" else None
-        ssh_info = wb.running_container_ssh(workbench_file, job_id) if instance else None
-        simple_ssh_info = wb.running_simple_ssh(workbench_file, job_id) if info["state"] == "R" else None
-        ui = build_ui(
-            info, instance, ssh_info, on_leave=leave_running, simple_ssh_info=simple_ssh_info
-        )
+        nonlocal ended_message
+        try:
+            info = q.info(job_id)
+        except q.JobNotActiveError as error:
+            ended_message = str(error)
+            if loop is not None:
+                raise uw.ExitMainLoop()
+            return
+        except RuntimeError as error:
+            def leave(_):
+                leave_running()
+                raise uw.ExitMainLoop()
+
+            ui = uw.Frame(
+                uw.Filler(uw.Text(f"{error}\nRetrying in 10 seconds."), "top"),
+                footer=uw.Button("Leave Running In Background", on_press=leave),
+                focus_part="footer",
+            )
+        else:
+            instance = wb.running_container_instance(workbench_file, job_id) if info["state"] == "R" else None
+            ssh_info = wb.running_container_ssh(workbench_file, job_id) if instance else None
+            simple_ssh_info = wb.running_simple_ssh(workbench_file, job_id) if info["state"] == "R" else None
+            ui = build_ui(
+                info, instance, ssh_info, on_leave=leave_running, simple_ssh_info=simple_ssh_info
+            )
 
         if loop is None:
             loop = uw.MainLoop(ui, palette = palette, handle_mouse = False)
@@ -192,6 +211,13 @@ def monitor(workbench_file: str):
         UI()
     except KeyboardInterrupt:
         pass
+    if ended_message:
+        print(
+            f"{ended_message}\nCheck the PBS job output in ~/pbs-workbench/logs/ "
+            f"or query job history with qstat -x -f {job_id}.",
+            file=sys.stderr,
+        )
+        return
     if left_running:
         print(job_id.rstrip())
     print(

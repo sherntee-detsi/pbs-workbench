@@ -5,7 +5,7 @@ from unittest.mock import patch
 import urwid
 from typer.testing import CliRunner
 
-from job import cli, monitor
+from job import cli, monitor, pbsqueue
 
 
 HINT = (
@@ -71,6 +71,55 @@ class MonitorTests(unittest.TestCase):
         ) as stderr, patch.dict("os.environ", {"USER": "alice"}):
             monitor.monitor("/tmp/00")
         self.assertEqual(stderr.getvalue(), HINT)
+
+    def test_historical_job_exits_cleanly_during_refresh(self):
+        def refresh(loop):
+            callback = loop.set_alarm_in.call_args.args[1]
+            with self.assertRaises(urwid.ExitMainLoop):
+                callback(loop, None)
+
+        with patch("job.workbench.get_job_id", return_value="123.server"), patch(
+            "job.pbsqueue.info", side_effect=[
+                job_info("Q"), pbsqueue.JobNotActiveError("Job has finished")
+            ]
+        ), patch("job.monitor.start_fill"), patch("urwid.MainLoop.set_alarm_in"), patch(
+            "urwid.MainLoop.run", refresh
+        ), patch("sys.stderr", new_callable=io.StringIO) as stderr, patch.dict(
+            "os.environ", {"USER": "alice"}
+        ):
+            monitor.monitor("/tmp/00")
+        self.assertIn("Job has finished", stderr.getvalue())
+        self.assertIn("qstat -x -f 123.server", stderr.getvalue())
+
+    def test_historical_job_exits_cleanly_at_start(self):
+        with patch("job.workbench.get_job_id", return_value="123.server"), patch(
+            "job.pbsqueue.info", side_effect=pbsqueue.JobNotActiveError("Job has finished")
+        ), patch("urwid.MainLoop.run") as run, patch(
+            "sys.stderr", new_callable=io.StringIO
+        ) as stderr:
+            monitor.monitor("/tmp/00")
+        run.assert_not_called()
+        self.assertIn("Job has finished", stderr.getvalue())
+        self.assertIn("qstat -x -f 123.server", stderr.getvalue())
+
+    def test_query_failure_retries_and_recovers(self):
+        def refresh(loop):
+            initial = b"\n".join(loop.widget.render((80, 24)).text)
+            self.assertIn(b"PBS unavailable", initial)
+            self.assertIn(b"Retrying", initial)
+            callback = loop.set_alarm_in.call_args.args[1]
+            callback(loop, None)
+            recovered = b"\n".join(loop.widget.render((80, 24)).text)
+            self.assertIn(b"Waiting for job to run", recovered)
+
+        with patch("job.workbench.get_job_id", return_value="123.server"), patch(
+            "job.pbsqueue.info", side_effect=[RuntimeError("PBS unavailable"), job_info("Q")]
+        ), patch("job.monitor.start_fill"), patch("urwid.MainLoop.set_alarm_in"), patch(
+            "urwid.MainLoop.run", refresh
+        ), patch("sys.stderr", new_callable=io.StringIO), patch.dict(
+            "os.environ", {"USER": "alice"}
+        ):
+            monitor.monitor("/tmp/00")
 
     def test_stop_alias_matches_end(self):
         for command in ("end", "stop"):

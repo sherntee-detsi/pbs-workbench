@@ -6,6 +6,11 @@ from job import format
 from job import places as ps
 from job import timeout as to
 
+
+class JobNotActiveError(RuntimeError):
+    pass
+
+
 def list_queues() -> list[str]:
     try:
         output = subprocess.check_output(
@@ -60,13 +65,27 @@ def submit(script: str) -> str:
 def info(job_id: str):
     timeout = to.get_timeout()
     try:
-        job_info = subprocess.check_output(["qstat", "-F", "json", "-f", job_id], text = True, timeout = timeout)
+        job_info = subprocess.check_output(
+            ["qstat", "-F", "json", "-f", job_id],
+            text=True,
+            stderr=subprocess.PIPE,
+            timeout=timeout,
+        )
     except subprocess.CalledProcessError as e:
         if e.returncode == 153:
-            raise RuntimeError(f"Job id {job_id} does not appear to be running")
-        else:
-            raise e
-            
+            raise JobNotActiveError(f"Job {job_id} is no longer in the PBS queue.") from e
+        detail = (e.stderr or "").strip()
+        if e.returncode == 35 and (
+            "histor" in detail.lower() or "job has finished" in detail.lower()
+        ):
+            raise JobNotActiveError(f"Job {job_id} has finished or moved to PBS history. {detail}") from e
+        raise RuntimeError(
+            f"Cannot query PBS job {job_id}: {detail or f'qstat exited with status {e.returncode}.'}"
+        ) from e
+    except FileNotFoundError as e:
+        raise RuntimeError("Cannot query PBS job: qstat was not found.") from e
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError(f"Cannot query PBS job {job_id}: qstat timed out.") from e
 
     job_info = json.loads(job_info)
     job_info = job_info["Jobs"][job_id]

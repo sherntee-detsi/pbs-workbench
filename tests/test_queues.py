@@ -47,6 +47,25 @@ class QueueTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, message):
                     pbsqueue.list_queues()
 
+    @patch("job.pbsqueue.subprocess.check_output")
+    def test_job_info_reports_history_and_qstat_failures(self, check_output):
+        cases = [
+            (153, "qstat: Unknown Job Id", pbsqueue.JobNotActiveError, "no longer"),
+            (35, "qstat: Job has finished, use -x or -H to obtain historical job information",
+             pbsqueue.JobNotActiveError, "history"),
+            (35, "qstat: Job has finished", pbsqueue.JobNotActiveError, "history"),
+            (35, "qstat: some other error", RuntimeError, "some other error"),
+            (1, "", RuntimeError, "status 1"),
+        ]
+        for code, detail, error, message in cases:
+            with self.subTest(code=code, detail=detail):
+                check_output.side_effect = subprocess.CalledProcessError(
+                    code, ["qstat"], stderr=detail
+                )
+                with self.assertRaisesRegex(error, message):
+                    pbsqueue.info("123.server")
+        self.assertEqual(check_output.call_args.kwargs["stderr"], subprocess.PIPE)
+
     def test_profile_command_reports_queue_discovery_error(self):
         with patch("job.workbench.get_profile", return_value=None), patch(
             "job.pbsqueue.list_queues", side_effect=RuntimeError("PBS unavailable")
