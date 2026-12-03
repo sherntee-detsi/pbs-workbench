@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.3.1] - 2026-12-03
+
+- Handle completed jobs and retry PBS query failures in the monitor.
+- Resolve Simple SSH connections by profile so configurations can be reused.
+- Replace `job ssh-config --login` with `--simple`, detect the login hostname,
+  and double-quote the remote proxy command.
+
 ## [2.3.0] - 2026-12-03
 
 - Add Apptainer container profiles and VS Code Remote-SSH support.

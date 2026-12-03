@@ -201,13 +201,15 @@ class SSHConfigTests(unittest.TestCase):
             "job.workbench.get_job_id", return_value="123.server"
         ), patch("job.pbsqueue.info", return_value={"state": "R", "hostname": "node-01", "profile": "default"}), patch(
             "job.workbench.running_simple_ssh", return_value={"job_id": "123.server", "port": 23456}
-        ), patch.dict(os.environ, {"USER": "alice"}):
-            result = CliRunner().invoke(cli.app, ["ssh-config", "--login", "cluster"])
+        ), patch.dict(os.environ, {"USER": "alice"}), patch(
+            "socket.getfqdn", return_value="login.example.org"
+        ):
+            result = CliRunner().invoke(cli.app, ["ssh-config", "--simple"])
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertIn("HostName pbs-workbench\n", result.output)
-        self.assertIn("HostKeyAlias pbs-workbench-simple-cluster\n", result.output)
+        self.assertIn("HostKeyAlias pbs-workbench-simple-login.example.org\n", result.output)
         self.assertIn(
-            "ProxyCommand ssh -T cluster job proxy default",
+            'ProxyCommand ssh -T login.example.org "job proxy default"',
             result.output,
         )
         if shutil.which("ssh"):
@@ -220,9 +222,20 @@ class SSHConfigTests(unittest.TestCase):
                 )
             self.assertIn("hostname pbs-workbench\n", parsed.stdout)
             self.assertIn(
-                "proxycommand ssh -T cluster job proxy default",
+                'proxycommand ssh -T login.example.org "job proxy default"',
                 parsed.stdout,
             )
+
+    def test_simple_flag_requires_simple_endpoint(self):
+        with patch("job.workbench.workbench_current", return_value=["/tmp/00"]), patch(
+            "job.workbench.get_job_id", return_value="123.server"
+        ), patch("job.pbsqueue.info", return_value={"state": "R", "hostname": "node-01"}), patch(
+            "job.workbench.running_simple_ssh", return_value=None
+        ), patch("job.workbench.running_container_ssh") as container_endpoint:
+            result = CliRunner().invoke(cli.app, ["ssh-config", "--simple"])
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn("Simple SSH is not ready or is not enabled", result.output)
+        container_endpoint.assert_not_called()
 
     def test_simple_ssh_proxy_uses_verified_job_endpoint(self):
         with tempfile.TemporaryDirectory() as directory:

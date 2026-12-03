@@ -87,10 +87,11 @@ def monitor():
 
 
 @app.command("ssh-config")
-def ssh_config(login: str = typer.Option(
-    "PBS_LOGIN_HOST", "--login", help="Local SSH login host alias (Simple SSH)"
+def ssh_config(simple: bool = typer.Option(
+    False, "--simple", help="Print Simple SSH configuration using this machine's hostname."
 )):
     import re
+    import socket
     from job import workbench as wb
     from job import pbsqueue as q
 
@@ -102,7 +103,11 @@ def ssh_config(login: str = typer.Option(
     job_id = wb.get_job_id(workbench_file)
     info = q.info(job_id)
     simple_ssh = wb.running_simple_ssh(workbench_file, job_id) if info["state"] == "R" else None
+    if simple and not simple_ssh:
+        typer.echo("Simple SSH is not ready or is not enabled.", err=True)
+        raise typer.Exit(1)
     if simple_ssh:
+        login = socket.getfqdn()
         user = os.environ.get("USER", "")
         hostname = info["hostname"]
         if (
@@ -124,7 +129,7 @@ def ssh_config(login: str = typer.Option(
         print("    HostName pbs-workbench")
         print(f"    User {user}")
         print(f"    HostKeyAlias pbs-workbench-simple-{login}")
-        print(f"    ProxyCommand ssh -T {login} job proxy {profile}")
+        print(f'    ProxyCommand ssh -T {login} "job proxy {profile}"')
         return
     ssh_info = wb.running_container_ssh(workbench_file, job_id) if info["state"] == "R" else None
     if not ssh_info:

@@ -115,7 +115,7 @@ def build_ui(info, container_instance=None, ssh_info=None, on_leave=None, simple
         if ssh_info:
             ssh.append(uw.Text("Container SSH / VS Code: run job ssh-config on the login node."))
         if simple_ssh_info:
-            ssh.append(uw.Text("Simple SSH / VS Code: run job ssh-config --login LOGIN_HOST."))
+            ssh.append(uw.Text("Simple SSH / VS Code: run job ssh-config --simple on the login node."))
         ssh.extend(command("SSH tunnel:", f"ssh -L 8080:127.0.0.1:8080 {user}@{hostname}"))
         ssh.extend(command("Remote-ssh:", f"--remote ssh-remote+{hostname} {wd}"))
         ssh.extend(command("Jupyter Lab:", f"ssh -t -L 8080:127.0.0.1:8080 {user}@{hostname} \"module load jupyterlab/3.4.3-py3.9 && jupyter lab --no-browser --port=8080\"",))

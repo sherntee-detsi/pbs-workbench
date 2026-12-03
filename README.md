@@ -146,12 +146,11 @@ Background** to close the monitor without ending the job and print its job ID.
 This connects to the compute node for **Simple (compute node)** or to the
 container for **Simple (container)**. On the cluster, create the RSA host key with
 `ssh-keygen -t rsa -f ~/.ssh/id_rsa` if it does not already exist. Configure a
-local SSH login host alias that reaches the cluster login node, then enable
-the desired Simple SSH mode in the profile. After starting the job, run this
-on the login node:
+local SSH access to the cluster login node, then enable the desired Simple SSH
+mode in the profile. After starting the job, run this on the login node:
 
 ```sh
-job ssh-config --login YOUR_LOGIN_ALIAS
+job ssh-config --simple
 ```
 
 Copy the printed `Host pbs-workbench` block into your **local**
@@ -159,11 +158,15 @@ Copy the printed `Host pbs-workbench` block into your **local**
 key on first connection against `ssh-keygen -lf ~/.ssh/id_rsa.pub` on the
 cluster. Connect to `pbs-workbench` with SSH or VS Code Remote-SSH. The
 `ProxyCommand` uses only the profile name, for example
-`ssh -T YOUR_LOGIN_ALIAS job proxy default`, and discovers its current node
+`ssh -T login.example.org "job proxy default"`, and discovers its current node
 and port on each connection. Reuse the block for subsequent jobs using that
 profile. The proxy refuses to connect unless exactly one running workbench
 matches the profile and Simple SSH is ready. Both Simple SSH modes are
 supported; restricted Container SSH configuration remains job-specific.
+The login hostname is detected from the machine running `job ssh-config`.
+Ensure your local SSH configuration supplies the cluster username and identity
+for that hostname. If it is not reachable from your computer, replace it in
+the generated block with your site's public login hostname or local SSH alias.
 
 Simple SSH uses the image or compute node's system sshd defaults, not the
 restricted Container SSH configuration. The server listens on all interfaces
