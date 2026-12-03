@@ -207,9 +207,9 @@ class SSHConfigTests(unittest.TestCase):
             result = CliRunner().invoke(cli.app, ["ssh-config", "--simple"])
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertIn("HostName pbs-workbench\n", result.output)
-        self.assertIn("HostKeyAlias pbs-workbench-simple-login.example.org\n", result.output)
+        self.assertIn("HostKeyAlias pbs-workbench-simple-login\n", result.output)
         self.assertIn(
-            'ProxyCommand ssh -T login.example.org "job proxy default"',
+            'ProxyCommand ssh -T login "job proxy default"',
             result.output,
         )
         if shutil.which("ssh"):
@@ -222,7 +222,7 @@ class SSHConfigTests(unittest.TestCase):
                 )
             self.assertIn("hostname pbs-workbench\n", parsed.stdout)
             self.assertIn(
-                'proxycommand ssh -T login.example.org "job proxy default"',
+                'proxycommand ssh -T login "job proxy default"',
                 parsed.stdout,
             )
 

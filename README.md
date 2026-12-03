@@ -158,12 +158,13 @@ Copy the printed `Host pbs-workbench` block into your **local**
 key on first connection against `ssh-keygen -lf ~/.ssh/id_rsa.pub` on the
 cluster. Connect to `pbs-workbench` with SSH or VS Code Remote-SSH. The
 `ProxyCommand` uses only the profile name, for example
-`ssh -T login.example.org "job proxy default"`, and discovers its current node
+`ssh -T login "job proxy default"`, and discovers its current node
 and port on each connection. Reuse the block for subsequent jobs using that
 profile. The proxy refuses to connect unless exactly one running workbench
 matches the profile and Simple SSH is ready. Both Simple SSH modes are
 supported; restricted Container SSH configuration remains job-specific.
-The login hostname is detected from the machine running `job ssh-config`.
+The login hostname is detected from the machine running `job ssh-config`,
+using only the part before the first period.
 Ensure your local SSH configuration supplies the cluster username and identity
 for that hostname. If it is not reachable from your computer, replace it in
 the generated block with your site's public login hostname or local SSH alias.

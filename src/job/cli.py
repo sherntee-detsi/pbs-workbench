@@ -107,7 +107,7 @@ def ssh_config(simple: bool = typer.Option(
         typer.echo("Simple SSH is not ready or is not enabled.", err=True)
         raise typer.Exit(1)
     if simple_ssh:
-        login = socket.getfqdn()
+        login = socket.getfqdn().split(".", 1)[0]
         user = os.environ.get("USER", "")
         hostname = info["hostname"]
         if (
