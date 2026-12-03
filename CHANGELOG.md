@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.3.0] - 2026-12-03
+
+- Add Apptainer container profiles and VS Code Remote-SSH support.
+- Add Simple SSH for compute nodes and containers, with a login-node proxy.
+- Discover PBS queues and allow configuring the default queue; make projects optional.
+- Improve profile editing, job monitoring, and installation documentation.
+- Use the PBS submission directory as the job working directory.
+
 ## [2.2.1] - 2026-10-16
 
 - `job monitor` displays a one-liner to start a jupyter lab session.
