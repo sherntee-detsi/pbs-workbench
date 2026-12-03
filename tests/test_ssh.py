@@ -199,7 +199,7 @@ class SSHConfigTests(unittest.TestCase):
         marker = "/tmp/pbs-workbench/workbenches/00"
         with patch("job.workbench.workbench_current", return_value=[marker]), patch(
             "job.workbench.get_job_id", return_value="123.server"
-        ), patch("job.pbsqueue.info", return_value={"state": "R", "hostname": "node-01"}), patch(
+        ), patch("job.pbsqueue.info", return_value={"state": "R", "hostname": "node-01", "profile": "default"}), patch(
             "job.workbench.running_simple_ssh", return_value={"job_id": "123.server", "port": 23456}
         ), patch.dict(os.environ, {"USER": "alice"}):
             result = CliRunner().invoke(cli.app, ["ssh-config", "--login", "cluster"])
@@ -207,7 +207,7 @@ class SSHConfigTests(unittest.TestCase):
         self.assertIn("HostName pbs-workbench\n", result.output)
         self.assertIn("HostKeyAlias pbs-workbench-simple-cluster\n", result.output)
         self.assertIn(
-            "ProxyCommand ssh -T cluster 'job proxy /tmp/pbs-workbench/workbenches/00 123.server'",
+            "ProxyCommand ssh -T cluster job proxy default",
             result.output,
         )
         if shutil.which("ssh"):
@@ -220,7 +220,7 @@ class SSHConfigTests(unittest.TestCase):
                 )
             self.assertIn("hostname pbs-workbench\n", parsed.stdout)
             self.assertIn(
-                "proxycommand ssh -T cluster 'job proxy /tmp/pbs-workbench/workbenches/00 123.server'",
+                "proxycommand ssh -T cluster job proxy default",
                 parsed.stdout,
             )
 
@@ -239,6 +239,53 @@ class SSHConfigTests(unittest.TestCase):
                 result = CliRunner().invoke(cli.app, ["proxy", str(marker), "123.server"])
         self.assertEqual(result.exit_code, 0, result.output)
         execute.assert_called_once_with("nc", ["nc", "node-01", "23456"])
+
+    def test_profile_proxy_discovers_replacement_jobs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory, "workbenches", "00")
+            marker.parent.mkdir()
+            for job_id, host, port in (
+                ("123.server", "node-01", 23456),
+                ("456.server", "node-02", 34567),
+            ):
+                with self.subTest(job_id=job_id):
+                    marker.write_text(f"{job_id}\ndefault\n")
+                    folder = Path(workbench.container_ready_dir(str(marker)))
+                    folder.mkdir(parents=True, exist_ok=True)
+                    endpoint = folder / "simple-ssh.port"
+                    endpoint.write_text(str(port))
+                    with patch("job.workbench.workbench_files", return_value=[str(marker)]), patch(
+                        "job.pbsqueue.info", return_value={
+                            "state": "R", "hostname": host, "profile": "custom-pbs-name",
+                        }
+                    ), patch("job.cli.os.execvp") as execute:
+                        result = CliRunner().invoke(cli.app, ["proxy", "default"])
+                    self.assertEqual(result.exit_code, 0, result.output)
+                    execute.assert_called_once_with("nc", ["nc", host, str(port)])
+
+    def test_profile_proxy_refuses_missing_ambiguous_and_unready_jobs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory, "workbenches")
+            folder.mkdir()
+            markers = [folder / name for name in ("00", "01")]
+            for index, marker in enumerate(markers):
+                marker.write_text(f"{index}.server\ndefault\n")
+            cases = [
+                ([], "R", "found 0"),
+                (markers, "R", "found 2"),
+                (markers[:1], "Q", "found 0"),
+                (markers[:1], "R", "not ready"),
+            ]
+            for selected, state, message in cases:
+                with self.subTest(message=message, state=state), patch(
+                    "job.workbench.workbench_files", return_value=[str(m) for m in selected]
+                ), patch("job.pbsqueue.info", return_value={
+                    "state": state, "hostname": "node-01", "profile": "default",
+                }), patch("job.cli.os.execvp") as execute:
+                    result = CliRunner().invoke(cli.app, ["proxy", "default"])
+                self.assertEqual(result.exit_code, 1, result.output)
+                self.assertIn(message, result.output)
+                execute.assert_not_called()
 
     def test_endpoint_metadata_validation_and_monitor(self):
         with tempfile.TemporaryDirectory() as directory:

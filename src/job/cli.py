@@ -91,7 +91,6 @@ def ssh_config(login: str = typer.Option(
     "PBS_LOGIN_HOST", "--login", help="Local SSH login host alias (Simple SSH)"
 )):
     import re
-    import shlex
     from job import workbench as wb
     from job import pbsqueue as q
 
@@ -116,14 +115,16 @@ def ssh_config(login: str = typer.Option(
         if not re.fullmatch(r"[A-Za-z0-9._@-]+", login) or login.startswith("-"):
             typer.echo("Cannot create SSH config: invalid login SSH host.", err=True)
             raise typer.Exit(1)
-        remote_command = shlex.join(["job", "proxy", workbench_file, job_id])
-        proxy_command = shlex.join(["ssh", "-T", login, remote_command])
+        profile = wb.workbench_profile(workbench_file, info)
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", profile):
+            typer.echo("Cannot create SSH config: invalid profile name.", err=True)
+            raise typer.Exit(1)
         print("# Verify the compute-node host key against ~/.ssh/id_rsa.pub on the cluster.")
         print("Host pbs-workbench")
         print("    HostName pbs-workbench")
         print(f"    User {user}")
         print(f"    HostKeyAlias pbs-workbench-simple-{login}")
-        print(f"    ProxyCommand {proxy_command}")
+        print(f"    ProxyCommand ssh -T {login} job proxy {profile}")
         return
     ssh_info = wb.running_container_ssh(workbench_file, job_id) if info["state"] == "R" else None
     if not ssh_info:
@@ -144,28 +145,31 @@ def ssh_config(login: str = typer.Option(
 
 
 @app.command()
-def proxy(workbench_file: str, job_id: str):
+def proxy(profile: str, job_id: str = typer.Argument(None, hidden=True)):
     """Proxy a Simple SSH connection from the login node."""
     import re
     from job import places as ps
     from job import pbsqueue as q
     from job import workbench as wb
 
-    workbench_dir = os.path.realpath(ps.workbench_dir())
-    marker = os.path.realpath(workbench_file)
-    if (
-        os.path.dirname(marker) != workbench_dir
-        or not re.fullmatch(r"[0-9]+", os.path.basename(marker))
-        or not re.fullmatch(r"[A-Za-z0-9._-]+", job_id)
-    ):
-        typer.echo("Invalid workbench or job identifier for SSH proxy.", err=True)
-        raise typer.Exit(1)
-    endpoint = wb.running_simple_ssh(marker, job_id)
-    if not endpoint:
-        typer.echo("Simple SSH is not ready for this job.", err=True)
-        raise typer.Exit(1)
     try:
-        info = q.info(job_id)
+        if job_id is not None:
+            # Keep previously generated job-specific SSH configurations working.
+            marker = os.path.realpath(profile)
+            if (
+                os.path.dirname(marker) != os.path.realpath(ps.workbench_dir())
+                or not re.fullmatch(r"[0-9]+", os.path.basename(marker))
+                or not re.fullmatch(r"[A-Za-z0-9._-]+", job_id)
+            ):
+                raise RuntimeError("Invalid workbench or job identifier for SSH proxy.")
+            info = q.info(job_id)
+        else:
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", profile):
+                raise RuntimeError("Invalid profile name for SSH proxy.")
+            marker, job_id, info = wb.running_profile(profile)
+        endpoint = wb.running_simple_ssh(marker, job_id)
+        if not endpoint:
+            raise RuntimeError("Simple SSH is not ready for this job.")
     except RuntimeError as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(1) from error

@@ -206,7 +206,7 @@ def workbench_start(profile: str) -> str:
             pass
         raise
     with open(workbench_file, "w") as f:
-        f.writelines(job_id)
+        f.write(f"{job_id}\n{profile}\n")
 
     return workbench_file
 
@@ -221,11 +221,38 @@ def workbench_files() -> list[str]:
 def get_job_id(workbench_file: str) -> str:
     try:
         with open(workbench_file, "r") as f:
-            job_id = f.readline()
+            job_id = f.readline().rstrip("\n")
     except FileNotFoundError:
         return None
     
     return job_id
+
+
+def workbench_profile(workbench_file: str, info: dict) -> str:
+    try:
+        with open(workbench_file) as f:
+            f.readline()
+            profile = f.readline().rstrip("\n")
+    except FileNotFoundError:
+        profile = ""
+    return profile or info["profile"]
+
+
+def running_profile(profile: str) -> tuple[str, str, dict]:
+    matches = []
+    for marker in workbench_files():
+        job_id = get_job_id(marker)
+        if not job_id:
+            continue
+        try:
+            info = q.info(job_id)
+        except q.JobNotActiveError:
+            continue
+        if workbench_profile(marker, info) == profile and info["state"] == "R":
+            matches.append((marker, job_id, info))
+    if len(matches) != 1:
+        raise RuntimeError(f"Expected exactly one running workbench for profile {profile}; found {len(matches)}.")
+    return matches[0]
 
 
 # This could, in theory, run into a race condition if this runs
@@ -272,8 +299,7 @@ def workbench_current() -> str:
 
 def workbench_stop(workbench_file: str) -> bool:
     if workbench_is_running(workbench_file):
-        with open(workbench_file, "r") as f:
-            job_id = f.readline()
+        job_id = get_job_id(workbench_file)
         q.delete(job_id)
     
     # The workbench self-cleanup might have gotten the file first. 

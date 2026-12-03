@@ -157,8 +157,13 @@ job ssh-config --login YOUR_LOGIN_ALIAS
 Copy the printed `Host pbs-workbench` block into your **local**
 `~/.ssh/config`, before any general `Host *` rule. Verify the compute-node host
 key on first connection against `ssh-keygen -lf ~/.ssh/id_rsa.pub` on the
-cluster. Connect to `pbs-workbench` with SSH or VS Code Remote-SSH. The block
-is specific to the running job; generate it again after starting a new job.
+cluster. Connect to `pbs-workbench` with SSH or VS Code Remote-SSH. The
+`ProxyCommand` uses only the profile name, for example
+`ssh -T YOUR_LOGIN_ALIAS job proxy default`, and discovers its current node
+and port on each connection. Reuse the block for subsequent jobs using that
+profile. The proxy refuses to connect unless exactly one running workbench
+matches the profile and Simple SSH is ready. Both Simple SSH modes are
+supported; restricted Container SSH configuration remains job-specific.
 
 Simple SSH uses the image or compute node's system sshd defaults, not the
 restricted Container SSH configuration. The server listens on all interfaces

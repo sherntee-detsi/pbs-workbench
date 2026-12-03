@@ -10,6 +10,24 @@ from job import workbench
 
 
 class WorkbenchScriptTests(unittest.TestCase):
+    def test_submission_records_profile_without_changing_job_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory, "00")
+            with patch("job.workbench.get_profile", return_value="default.json"), patch(
+                "job.workbench.workbench_file_new", return_value=str(marker)
+            ), patch("job.workbench.jobscript_from_json", return_value="job.sh"), patch(
+                "job.places.logs_folder", return_value=directory
+            ), patch("job.pbsqueue.submit", return_value="123.server"):
+                workbench.workbench_start("default")
+            self.assertEqual(workbench.get_job_id(str(marker)), "123.server")
+            self.assertEqual(
+                workbench.workbench_profile(str(marker), {"profile": "other"}), "default"
+            )
+            marker.write_text("123.server")
+            self.assertEqual(
+                workbench.workbench_profile(str(marker), {"profile": "legacy"}), "legacy"
+            )
+
     def test_job_uses_submission_directory_without_wd_resource(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
