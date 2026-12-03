@@ -67,11 +67,11 @@ def jobscript_from_json(json_file: str, workbench_file: str) -> str:
     image = container_config.get("image", "").strip()
     flags = container.parse_flags(container_config.get("flags", "")) if image else []
     ssh_mode = config.get("ssh_mode", "secure" if container_config.get("ssh", False) else "off")
-    if ssh_mode not in ("off", "simple", "secure"):
-        raise ValueError("SSH mode must be off, simple, or secure.")
+    if ssh_mode not in ("off", "simple", "simple-container", "secure"):
+        raise ValueError("SSH mode must be off, simple, simple-container, or secure.")
     ssh_enabled = ssh_mode == "secure"
-    if ssh_enabled and not image:
-        raise ValueError("An image is required for VS Code SSH.")
+    if ssh_mode in ("simple-container", "secure") and not image:
+        raise ValueError("An image is required for container SSH.")
     if ssh_enabled:
         ssh_source = (files("job.data") / "sshd.py").read_text()
 

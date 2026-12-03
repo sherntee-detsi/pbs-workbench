@@ -1,9 +1,9 @@
 # PBS Workbench: interactive PBS jobs and optional SSH
 
 PBS Workbench starts a PBS job, optionally with an Apptainer instance. SSH can
-be disabled, enabled directly on the compute node (Simple SSH), or enabled
-inside the container (Container SSH). Container SSH lets VS Code Remote-SSH run
-its server in the container rather than in the compute node's host environment.
+be disabled, enabled with the system sshd on the compute node or inside the
+container (Simple SSH), or enabled with a restricted server inside the
+container (Container SSH).
 
 The previous documentation is available in [README.legacy.md](README.legacy.md).
 
@@ -14,8 +14,9 @@ The previous documentation is available in [README.legacy.md](README.legacy.md).
   through `module load apptainer`.
 - On your computer: an SSH client, and optionally VS Code with the
   [Remote - SSH extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-ssh).
-- Simple SSH requires Python 3, `/usr/sbin/sshd`, and `nc` on the cluster;
-  compute-node SSH access must be permitted by your site.
+- Simple SSH requires Python 3 and `nc` on the login node. Compute-node mode
+  also requires `/usr/sbin/sshd` on the node; container mode requires
+  `/usr/bin/python3`, `/usr/sbin/sshd`, and `/run/sshd` in the image.
 - Container SSH requires SSH access from your computer through the login node
   to the allocated compute node. The compute-node SSH server must allow TCP
   forwarding.
@@ -95,13 +96,19 @@ under **Advanced**. In **Container**, choose an SSH mode:
   install your local public key in `~/.ssh/authorized_keys` using your site's
   approved procedure. The login node needs `nc` and `job` available for
   non-interactive SSH commands.
+- **Simple (container)** starts the image's system OpenSSH server inside the
+  Apptainer instance. It requires an image with `/usr/bin/python3`,
+  `/usr/sbin/sshd`, `/run/sshd`, a usable account for your cluster user, and
+  the shared home directory. It uses the same host key and authorized-keys
+  files as compute-node Simple SSH. Container network isolation such as
+  `--net` may prevent the login node from reaching its port.
 - **Container (VS Code)** runs the restricted SSH server inside the container
   and requires an image. Container SSH uses your cluster account's
   `~/.ssh/authorized_keys`; ensure it and its parent directories satisfy
   OpenSSH `StrictModes`.
 
-When using either SSH mode, ensure `~/.ssh/authorized_keys` contains the public
-key used by your local SSH client. Never copy the private key to the cluster.
+When using SSH, ensure `~/.ssh/authorized_keys` contains the public key used by
+your local SSH client. Never copy the private key to the cluster.
 For example:
 
 ```sh
@@ -109,7 +116,7 @@ chmod 700 ~/.ssh
 chmod 600 ~/.ssh/authorized_keys
 ```
 
-For Container SSH, set **Image** to a SIF path accessible on the compute node,
+For either container mode, set **Image** to a SIF path accessible on the compute node,
 or a registry URI. The available image for this cluster is:
 
 ```text
@@ -136,11 +143,12 @@ Background** to close the monitor without ending the job and print its job ID.
 
 ## 4. Connect with Simple SSH
 
-On the cluster, create the RSA host key with
+This connects to the compute node for **Simple (compute node)** or to the
+container for **Simple (container)**. On the cluster, create the RSA host key with
 `ssh-keygen -t rsa -f ~/.ssh/id_rsa` if it does not already exist. Configure a
 local SSH login host alias that reaches the cluster login node, then enable
-**Simple (compute node)** in the profile. After starting the job, run this on
-the login node:
+the desired Simple SSH mode in the profile. After starting the job, run this
+on the login node:
 
 ```sh
 job ssh-config --login YOUR_LOGIN_ALIAS
@@ -152,12 +160,12 @@ key on first connection against `ssh-keygen -lf ~/.ssh/id_rsa.pub` on the
 cluster. Connect to `pbs-workbench` with SSH or VS Code Remote-SSH. The block
 is specific to the running job; generate it again after starting a new job.
 
-Simple SSH uses the system sshd defaults, not the restricted Container SSH
-configuration. The server listens on all compute-node interfaces, so other
-users who can reach the node may reach its port. Authentication, PAM,
-forwarding and other policies depend on the cluster's sshd defaults. Confirm
-that this is permitted with your cluster administrator and that SSH sessions
-remain in the PBS cgroup.
+Simple SSH uses the image or compute node's system sshd defaults, not the
+restricted Container SSH configuration. The server listens on all interfaces
+in its network namespace, so other users who can reach the port may reach it.
+Authentication, PAM, forwarding and other policies depend on sshd defaults.
+Confirm that this is permitted with your cluster administrator and that SSH
+sessions remain in the PBS cgroup.
 
 ## 5. Connect VS Code with Container SSH
 

@@ -59,59 +59,102 @@ class SSHConfigTests(unittest.TestCase):
         self.assertIn("SSH_MODE=simple", script_text)
         self.assertIn('/usr/sbin/sshd -D -e -p "$SIMPLE_SSH_PORT"', script_text)
 
+    def test_simple_container_mode_requires_and_binds_an_image(self):
+        editor = profile_editor.ProfileEditor({"name": "default"}, ["batch"])
+        editor.ssh_mode_buttons["simple-container"].set_state(True)
+        with tempfile.TemporaryDirectory() as directory:
+            with patch("job.places.profile_folder", return_value=directory):
+                editor.save(force=True)
+            self.assertIn("image is required", editor.container_error.text)
+            editor.image.set_edit_text("image.sif")
+            self.assertIn('--bind "$HOME:$HOME"', editor.container_command.text)
+            with patch("job.places.profile_folder", return_value=directory):
+                with self.assertRaises(urwid.ExitMainLoop):
+                    editor.save(force=True)
+            profile = Path(directory, "default.json")
+            config = json.loads(profile.read_text())
+            self.assertEqual(config["ssh_mode"], "simple-container")
+            self.assertFalse(config["container"]["ssh"])
+            with patch("job.places.logs_folder", return_value=directory):
+                script = Path(workbench.jobscript_from_json(str(profile), str(Path(directory, "00"))))
+            script_text = script.read_text()
+        self.addCleanup(script.unlink, missing_ok=True)
+        self.assertIn('if [ "$SSH_MODE" = simple-container ]', script_text)
+        self.assertIn('apptainer exec "instance://$INSTANCE_NAME" /usr/sbin/sshd', script_text)
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory, "simple-container.json")
+            profile.write_text(json.dumps({"ssh_mode": "simple-container"}))
+            with self.assertRaisesRegex(ValueError, "image is required"):
+                workbench.jobscript_from_json(str(profile), str(Path(directory, "00")))
+
     def test_simple_ssh_batch_lifecycle(self):
         data_dir = Path(workbench.__file__).parent / "data"
-        with tempfile.TemporaryDirectory(dir=Path.home()) as directory:
-            root = Path(directory)
-            resources = root / "resources"
-            resources.mkdir()
-            idle = (data_dir / "idle.sh").read_text().replace(
-                "sleep 30", 'cat "$SIMPLE_SSH_READY_FILE"; break'
-            )
-            (resources / "idle.sh").write_text(idle)
-            profile = root / "profile.json"
-            profile.write_text(json.dumps({"queue": "batch", "ssh_mode": "simple"}))
-            marker = root / "pbs-workbench" / "workbenches" / "00"
-            marker.parent.mkdir(parents=True)
-            marker.touch()
-            keys = root / ".ssh"
-            keys.mkdir(mode=0o700)
-            (keys / "id_rsa").write_text("host key")
-            (keys / "authorized_keys").write_text("client public key\n")
-            fake_sshd = root / "sshd"
-            fake_sshd.write_text(
-                "#!/usr/bin/env python3\n"
-                "import socket, sys, time\n"
-                "port = int(sys.argv[sys.argv.index('-p') + 1])\n"
-                "server = socket.socket()\n"
-                "server.bind(('127.0.0.1', port))\n"
-                "server.listen()\n"
-                "while True: time.sleep(1)\n"
-            )
-            fake_sshd.chmod(0o755)
-            with patch("job.workbench.files", return_value=resources), patch(
-                "job.places.logs_folder", return_value=directory
-            ):
-                script = Path(workbench.jobscript_from_json(str(profile), str(marker)))
-            self.addCleanup(script.unlink, missing_ok=True)
-            script.write_text(
-                script.read_text().replace("/usr/sbin/sshd", shlex.quote(str(fake_sshd)))
-            )
-            result = subprocess.run(
-                ["bash", str(script)],
-                env={
-                    **os.environ,
-                    "HOME": directory,
-                    "PBS_O_WORKDIR": directory,
-                    "PBS_JOBID": "123.server",
-                },
-                text=True,
-                capture_output=True,
-                timeout=15,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertTrue(result.stdout.strip().isdigit())
-            self.assertFalse(Path(workbench.container_ready_dir(str(marker))).exists())
+        for mode in ("simple", "simple-container"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory(dir=Path.home()) as directory:
+                root = Path(directory)
+                resources = root / "resources"
+                resources.mkdir()
+                idle = (data_dir / "idle.sh").read_text().replace(
+                    "sleep 30", 'cat "$SIMPLE_SSH_READY_FILE"; break'
+                )
+                (resources / "idle.sh").write_text(idle)
+                config = {"queue": "batch", "ssh_mode": mode}
+                if mode == "simple-container":
+                    config["container"] = {"image": "image.sif", "flags": "", "ssh": False}
+                profile = root / "profile.json"
+                profile.write_text(json.dumps(config))
+                marker = root / "pbs-workbench" / "workbenches" / "00"
+                marker.parent.mkdir(parents=True)
+                marker.touch()
+                keys = root / ".ssh"
+                keys.mkdir(mode=0o700)
+                (keys / "id_rsa").write_text("host key")
+                (keys / "authorized_keys").write_text("client public key\n")
+                fake_sshd = root / "sshd"
+                fake_sshd.write_text(
+                    "#!/usr/bin/env python3\n"
+                    "import socket, sys, time\n"
+                    "port = int(sys.argv[sys.argv.index('-p') + 1])\n"
+                    "server = socket.socket()\n"
+                    "server.bind(('127.0.0.1', port))\n"
+                    "server.listen()\n"
+                    "while True: time.sleep(1)\n"
+                )
+                fake_sshd.chmod(0o755)
+                (root / "module").write_text("#!/bin/sh\nexit 0\n")
+                (root / "module").chmod(0o755)
+                (root / "apptainer").write_text(
+                    "#!/bin/sh\n"
+                    'if [ "$1" = instance ] && [ "$2" = start ]; then exit 0; fi\n'
+                    'if [ "$1" = instance ] && [ "$2" = stop ]; then exit 0; fi\n'
+                    'if [ "$1" = exec ]; then shift 2; exec "$@"; fi\n'
+                    "exit 1\n"
+                )
+                (root / "apptainer").chmod(0o755)
+                with patch("job.workbench.files", return_value=resources), patch(
+                    "job.places.logs_folder", return_value=directory
+                ):
+                    script = Path(workbench.jobscript_from_json(str(profile), str(marker)))
+                self.addCleanup(script.unlink, missing_ok=True)
+                script.write_text(
+                    script.read_text().replace("/usr/sbin/sshd", shlex.quote(str(fake_sshd)))
+                )
+                result = subprocess.run(
+                    ["bash", str(script)],
+                    env={
+                        **os.environ,
+                        "HOME": directory,
+                        "PATH": f"{root}:{os.environ['PATH']}",
+                        "PBS_O_WORKDIR": directory,
+                        "PBS_JOBID": "123.server",
+                    },
+                    text=True,
+                    capture_output=True,
+                    timeout=15,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(result.stdout.strip().isdigit())
+                self.assertFalse(Path(workbench.container_ready_dir(str(marker))).exists())
 
     def test_ssh_config_for_ready_job(self):
         ssh_info = {

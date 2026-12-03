@@ -140,8 +140,8 @@ class ProfileEditor:
         self.ssh_mode = config.get(
             "ssh_mode", "secure" if container_config.get("ssh", False) else "off"
         )
-        if self.ssh_mode not in ("off", "simple", "secure"):
-            raise ValueError("SSH mode must be off, simple, or secure.")
+        if self.ssh_mode not in ("off", "simple", "simple-container", "secure"):
+            raise ValueError("SSH mode must be off, simple, simple-container, or secure.")
         self.ssh_mode_group = []
         self.ssh_mode_buttons = {
             mode: uw.RadioButton(
@@ -155,6 +155,7 @@ class ProfileEditor:
             for mode, label in (
                 ("off", "Off"),
                 ("simple", "Simple (compute node)"),
+                ("simple-container", "Simple (container)"),
                 ("secure", "Container (VS Code)"),
             )
         }
@@ -221,7 +222,7 @@ class ProfileEditor:
     def update_container_command(self, widget=None, text=None):
         image = text if widget is self.image else self.image.get_edit_text()
         flags = text if widget is self.flags else self.flags.get_edit_text()
-        ssh = self.ssh_mode == "secure"
+        ssh = self.ssh_mode in ("simple-container", "secure")
         if self.ssh_mode == "simple" and not image.strip():
             self.container_command.set_text("Simple SSH connects directly to the compute node.")
         else:
@@ -268,9 +269,10 @@ class ProfileEditor:
     def save(self, force=False):
         image = self.image.get_edit_text().strip()
         flags = self.flags.get_edit_text()
-        if self.ssh_mode == "secure" and not image:
+        if self.ssh_mode in ("simple-container", "secure") and not image:
             self.set_tab("container")
-            self.container_error.set_text("An image is required for VS Code SSH.")
+            mode = "Simple Container SSH" if self.ssh_mode == "simple-container" else "VS Code SSH"
+            self.container_error.set_text(f"An image is required for {mode}.")
             self.ui.original_widget.focus_position = 5
             return
         if image:
